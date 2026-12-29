@@ -20,15 +20,23 @@ Plus the Space D stereo chorus (a BBD approximation, same as the rdpiano plugin)
 
 ## Playing
 
-- **MIDI**: plug in a keyboard, it just works (Chrome/Edge)
+- **MIDI** — Click **Connect** and allow MIDI access in Chrome or Edge.
+  Listen to all inputs, choose a keyboard, or select Off. Unplugging a
+  controller releases its notes and pedal while keeping other inputs active.
+  The selected device can reconnect during the session. PANIC clears held
+  notes and releases the pedal lock.
+- **Memory** — Use **Save as…** to name the current patch, volume, tuning,
+  chorus, tape and effects settings. Select a name to restore them. Saving
+  under an existing name asks before replacing it. Presets stay in this
+  browser on this site. Clearing site data also removes presets and ROMs.
 - **Computer keys**: A-L rows play notes, Z-M row plays the lower octave
 - **Damper**: hold the pedal in the left strip, or hold the space bar, or use a
   real sustain pedal. LOCK keeps it down.
 - **Tune**: the knob beside Volume puts the whole instrument up to a semitone
   sharp or flat, for the out-of-tune sound of a piano nobody has looked after.
-  Double-click it to come back to the instrument's own pitch. It is not
-  remembered between visits and turns amber whenever it is off pitch, so a
-  detuned piano is never a surprise.
+  Double-click it to come back to the instrument's own pitch. It starts
+  at zero on every visit. Loading a saved preset can restore a different
+  pitch, shown in amber.
 - **On-screen**: click the keyboard
 - **Tape Echo**: its own unit after the instrument. Time, Repeats, Mix, and
   Wear, which adds the wow, flutter and darkening of an old machine. Switching
@@ -139,6 +147,17 @@ c++ -O2 -std=c++17 -Ilibrdpiano/include -Ilsp native_test.cpp wrapper.cpp \
     -o native_test && ./native_test <roms_dir> out.wav
 ```
 
+## Offline use
+
+Open the site once over HTTPS or localhost. Wait for **Offline ready** and
+import your own ROMs before going offline. Reopen the same URL in the same
+browser profile. Where supported, use the browser’s install command to open
+OpenMK in its own window. The app caches the engine, keyboard and bundled
+demos. ROMs stay separate in IndexedDB.
+
+When deploying changes, bump the cache version in `sw.js` and update its
+file list for any new runtime assets. Close old tabs to activate an update.
+
 ## Running locally
 
 Any static server works:
@@ -148,6 +167,12 @@ python3 -m http.server 8472
 ```
 
 ## Checks
+
+Run `npm test` with Node 20 or later. No package installation is needed.
+The input tests simulate MIDI devices, disconnects, channel sharing, delayed
+audio startup and reconnection. They also check saved control ranges.
+
+To check just the board commands, run the following.
 
 ```bash
 node tests/midi_reach.mjs
@@ -164,7 +189,10 @@ GPL-3.0 (see LICENSE). Copyright:
 
 - Emulation core (`engine/librdpiano`, `engine/lsp`): Copyright (c) Giulio Zausa,
   from the [rdpiano](https://github.com/giulioz/rdpiano) project, GPL-3.0.
-- Web shell (everything else): Copyright (c) 2026 Keith Adler, GPL-3.0.
+- [WebAudio-Controls](https://g200kg.github.io/webaudio-controls/) in
+  `vendor/` retains the upstream copyright notice and
+  [Apache 2.0 license](vendor/LICENSE-Apache-2.0.txt).
+- OpenMK web shell: Copyright (c) 2026 Keith Adler, GPL-3.0.
   Parts adapted from [OpenDX7](https://github.com/keithadler/opendx7) by the
   same author.
 - Demo MIDI files (`midi/`): Public Domain, from the

@@ -1,7 +1,9 @@
 // OpenMK - SA-synthesis electric piano (GPL-3.0)
 // UI wiring: audio graph, ROM loading, patch selection, MIDI, keyboard.
 
-import { initKnobs } from './knob.js';
+import { createInputs, connectMidi } from './inputs.js';
+import { setupPresets } from './presets.js';
+import { initKnobs, setKnobValue } from './knob.js';
 import { MidiPlayer } from './midi-player.js';
 import { loadRoms, importRomFiles, groupRoms, ROM_FILES } from './rom-loader.js';
 import { activeNotes, recordNoteOn, updateChordDisplay, clearHarmonyState } from './chord-detect.js';
@@ -380,7 +382,9 @@ function applyGain() {
 }
 
 function setPatch(index) {
+  const previous = currentPatch;
   currentPatch = ((index % 16) + 16) % 16;
+  if (previous !== currentPatch) $('patch-select').dispatchEvent(new Event('patchchange'));
   $('patch-select').value = String(currentPatch);
   $('patch-name').textContent = PATCH_NAMES[currentPatch];
   $('rate-display').textContent = (PATCH_RATES[currentPatch] / 1000) + ' kHz';
@@ -388,7 +392,7 @@ function setPatch(index) {
 }
 
 // Tuning. The worklet multiplies its resampling ratio by this, so it is varispeed
-// on the board's output and never something the board is told. It is not saved:
+// on the board's output and never something the board is told. It is only recalled from a named preset:
 // it starts at the instrument's own pitch every visit, and the label turns amber
 // whenever it is anywhere else so that being out of tune is always visible.
 function tuneCents() {
@@ -474,21 +478,25 @@ function setupRomDrop() {
 // which the board really does honor, is what the strip holds.
 // ============================================================
 const DAMPER_CC = 64;
-let showDamper = null;   // set by setupDamper; lets a hardware pedal move the drawn one
+let midi, resetPedal;
+const inputs = createInputs(
+  (n, v) => { noteOn(n, v); $('keyboard')?.setNote?.(1, n); },
+  n => { noteOff(n); $('keyboard')?.setNote?.(0, n); },
+  down => {
+    $('damper-pedal').setAttribute('aria-pressed', String(down));
+    sendMidi(0xB0, DAMPER_CC, down ? 127 : 0);
+  }
+);
 
 function setupDamper() {
   const pedal = $('damper-pedal'), lock = $('damper-lock');
   let held = false, locked = false;
-
-  // A hardware pedal moves this one, without echoing the CC back to the engine.
-  showDamper = (down) => pedal.setAttribute('aria-pressed', String(down || locked));
-
-  function apply() {
-    const down = held || locked;
-    if (down === (pedal.getAttribute('aria-pressed') === 'true')) return;
-    pedal.setAttribute('aria-pressed', String(down));
-    sendMidi(0xB0, DAMPER_CC, down ? 127 : 0);
-  }
+  resetPedal = () => {
+    held = locked = false;
+    lock.setAttribute('aria-pressed', 'false');
+  };
+  function apply() { inputs.sustain('local', held || locked); }
+  window.addEventListener('blur', () => press(false));
   // Record the state before waiting on the audio, not after. The other way
   // round, a release that arrived while the engine was starting found the
   // pedal already up and did nothing, and then the late press put it down and
@@ -528,7 +536,7 @@ function setupDamper() {
     await press(true);
   });
   document.addEventListener('keyup', (e) => {
-    if (e.code !== 'Space' || typing(e.target)) return;
+    if (e.code !== 'Space' || !held) return;
     e.preventDefault();
     press(false);
   });
@@ -538,45 +546,36 @@ function setupDamper() {
 // Web MIDI
 // ============================================================
 async function setupMidi() {
-  if (!navigator.requestMIDIAccess) return;
+  const select = $('midi-input'), status = $('midi-status');
+  const connect = $('connect-midi');
+  connect.disabled = true;
+  status.textContent = 'Allow MIDI in your browser';
+  if (!navigator.requestMIDIAccess) {
+    status.textContent = 'Web MIDI unavailable';
+    return;
+  }
   try {
-    const ma = await navigator.requestMIDIAccess();
-    const attach = (port) => {
-      port.onmidimessage = async (e) => {
-        const [st, d1, d2] = e.data;
-        const type = st & 0xf0;
-
-        // Only what the board honors. Bend (0xE0) and aftertouch (0xD0) used to
-        // be forwarded here and were then dropped further down, which looked
-        // like support and was not any. Leaving them out is the honest version.
-        if (type !== 0x90 && type !== 0x80 && type !== 0xB0 && type !== 0xC0) return;
-
-        await ensureAudio();
-        const kbd = $('keyboard');
-
-        if (type === 0x90 && d2 > 0) {
-          noteOn(d1, d2);
-          kbd?.setNote?.(1, d1);
-        } else if (type === 0x80 || (type === 0x90 && d2 === 0)) {
-          noteOff(d1);
-          kbd?.setNote?.(0, d1);
-        } else if (type === 0xC0) {
-          // The board does take program change; this page never sent it one.
-          setPatch(d1 & 0x0f);
-        } else if (d1 === DAMPER_CC) {
-          sendMidi(0xB0, DAMPER_CC, d2);
-          showDamper?.(d2 >= 64);
-        }
-      };
-    };
-    ma.inputs.forEach(attach);
-    ma.onstatechange = (e) => { if (e.port.type === 'input' && e.port.state === 'connected') attach(e.port); };
-  } catch { /* no MIDI access; fine */ }
+    const access = await navigator.requestMIDIAccess();
+    connect.hidden = true;
+    midi = connectMidi(access, inputs, ensureAudio, setPatch, (ports, id, count) => {
+      const name = select.selectedOptions[0]?.textContent;
+      select.replaceChildren(new Option('All inputs', '*'), new Option('Off', 'off'));
+      for (const port of ports) select.add(new Option(port.name || 'MIDI keyboard', 'id:' + port.id));
+      if (id.startsWith('id:') && !count) select.add(new Option(name, id));
+      select.value = id;
+      select.disabled = false;
+      status.textContent = id === 'off' ? 'Off' : count ? count + ' connected' :
+        id === '*' ? 'No devices' : 'Disconnected';
+      status.classList.toggle('online', count > 0);
+    });
+    select.onchange = () => { midi.select(select.value); select.blur(); };
+  } catch {
+    connect.hidden = false;
+    connect.disabled = false;
+    status.textContent = 'MIDI access blocked';
+  }
 }
 
-// ============================================================
-// Computer keyboard
-// ============================================================
 const KEY_MAP = {
   'a': 60, 'w': 61, 's': 62, 'e': 63, 'd': 64, 'f': 65, 't': 66, 'g': 67,
   'y': 68, 'h': 69, 'u': 70, 'j': 71, 'k': 72, 'o': 73, 'l': 74, 'p': 75,
@@ -586,22 +585,20 @@ const heldKeys = new Set();
 
 function setupQwerty() {
   document.addEventListener('keydown', async (e) => {
-    if (e.repeat || ['SELECT', 'INPUT', 'TEXTAREA'].includes(e.target.tagName)) return;
+    if (e.repeat || e.metaKey || e.ctrlKey || e.altKey || ['SELECT', 'INPUT', 'TEXTAREA'].includes(e.target.tagName)) return;
     const n = KEY_MAP[e.key.toLowerCase()];
     if (n !== undefined && !heldKeys.has(e.key.toLowerCase())) {
       heldKeys.add(e.key.toLowerCase());
       await ensureAudio();
       if (!heldKeys.has(e.key.toLowerCase())) return; // released while booting
-      noteOn(n);
-      $('keyboard')?.setNote?.(1, n);
+      inputs.note('keys', n, 100);
     }
   });
   document.addEventListener('keyup', (e) => {
     const n = KEY_MAP[e.key.toLowerCase()];
-    if (n !== undefined) {
+    if (n !== undefined && heldKeys.has(e.key.toLowerCase())) {
       heldKeys.delete(e.key.toLowerCase());
-      noteOff(n);
-      $('keyboard')?.setNote?.(0, n);
+      inputs.note('keys', n, 0);
     }
   });
   // Losing focus swallows keyup events; release everything or notes stick.
@@ -610,8 +607,7 @@ function setupQwerty() {
       heldKeys.delete(k);
       const n = KEY_MAP[k];
       if (n !== undefined) {
-        noteOff(n);
-        $('keyboard')?.setNote?.(0, n);
+        inputs.note('keys', n, 0);
       }
     }
   });
@@ -636,6 +632,10 @@ function setupUi() {
   $('patch-next').addEventListener('click', async () => { await ensureAudio(); setPatch(currentPatch + 1); });
   $('panic-btn').addEventListener('click', () => {
     midiPlayer?.stop();
+    heldKeys.clear();
+    midi?.reset();
+    resetPedal();
+    inputs.reset();
     epNode?.port.postMessage({ type: 'panic' });
     activeNotes.clear();
     clearHarmonyState();
@@ -694,7 +694,7 @@ function setupUi() {
     if (!e.note) return;
     await ensureAudio();
     const [state, note] = e.note;
-    if (state) noteOn(note); else noteOff(note);
+    inputs.note('screen', note, state ? 100 : 0);
   });
 
   document.addEventListener('input', (e) => {
@@ -713,14 +713,14 @@ function setupUi() {
   });
 
   midiPlayer = new MidiPlayer(
-    (note, vel) => { noteOn(note, vel); kbd?.setNote?.(1, note); },
-    (note) => { noteOff(note); kbd?.setNote?.(0, note); },
+    (note, vel) => inputs.note('demo', note, vel),
+    note => inputs.note('demo', note, 0),
     (cc, value) => {
       // The board honors the damper and nothing else, so the rest of a file's
       // controllers vanish here. CC 7 is worth keeping: it is a mixer level,
       // not a synthesis parameter, and three of the demos automate their
       // dynamics with it. Dropping it was playing the Gymnopedie flat.
-      if (cc === DAMPER_CC) { sendMidi(0xB0, DAMPER_CC, value); showDamper?.(value >= 64); }
+      if (cc === DAMPER_CC) inputs.sustain('demo', value >= 64);
       else if (cc === 7)    { playerVolume = value / 127; applyGain(); }
     },
   );
@@ -751,7 +751,33 @@ window.addEventListener('DOMContentLoaded', async () => {
   setupDamper();
   setupQwerty();
   setupRomDrop();
-  setupMidi();
+  $('connect-midi').onclick = setupMidi;
+  if (!navigator.requestMIDIAccess) {
+    $('connect-midi').hidden = true;
+    $('midi-status').textContent = 'Web MIDI unavailable';
+  } else {
+    // Restore a previous grant without prompting on a first visit.
+    navigator.permissions?.query({name: 'midi'}).then(permission => {
+      if (permission.state === 'granted' && !$('connect-midi').disabled) setupMidi();
+    }).catch(() => {});
+  }
+  setupPresets({
+    capture: () => ({
+      patch: currentPatch, fx: $('fx-preset').value, tape: tapeState.on, chorus: chorusOn,
+      knobs: Object.fromEntries([...document.querySelectorAll('.knob')].map(el => [el.id, Number(el.dataset.value)]))
+    }),
+    restore: preset => {
+      setPatch(preset.patch);
+      $('fx-preset').value = preset.fx;
+      $('fx-preset').dispatchEvent(new Event('change'));
+      for (const [id, value] of Object.entries(preset.knobs)) {
+        setKnobValue($(id), value);
+        $(id).dispatchEvent(new Event('input', { bubbles: true }));
+      }
+      setTapeOn(preset.tape);
+      if (chorusOn !== preset.chorus) $('chorus-btn').click();
+    }
+  });
 
   // Keyboard sizing: fill the window width next to the pedal strip
   function resizeKbd() {
@@ -781,3 +807,16 @@ window.addEventListener('DOMContentLoaded', async () => {
 
   await bootRoms();
 });
+
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('./sw.js').then(reg => {
+    const worker = reg.installing;
+    worker?.addEventListener('statechange', () => {
+      if (worker.state === 'redundant' && !reg.active)
+        $('offline-status').textContent = 'Offline setup failed';
+    });
+    return navigator.serviceWorker.ready;
+  }).then(() => {
+    $('offline-status').textContent = 'Offline ready';
+  }).catch(() => { $('offline-status').textContent = 'Online only'; });
+}

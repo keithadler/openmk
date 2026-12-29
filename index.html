@@ -5,8 +5,11 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <link rel="manifest" href="app.webmanifest">
+  <meta name="theme-color" content="#17191b">
+  <link rel="icon" href="icon-192.png">
   <title>OpenMK - Electric Piano</title>
-  <script src="https://g200kg.github.io/webaudio-controls/webaudio-controls.js"></script>
+  <script src="vendor/webaudio-controls.js"></script>
   <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
@@ -34,6 +37,31 @@
       <div class="credit">by Keith Adler</div>
     </div>
 
+    <div class="tools">
+      <div>
+        <label for="midi-input">MIDI</label>
+        <select id="midi-input" disabled><option>All inputs</option></select>
+        <button id="connect-midi">Connect</button>
+        <span id="midi-status" role="status"></span>
+      </div>
+      <div>
+        <label for="presets">Memory</label>
+        <select id="presets" disabled></select>
+        <button id="save-preset">Save as…</button>
+        <button id="remove-preset" disabled>Delete</button>
+        <span id="preset-status" role="status"></span>
+      </div>
+      <span id="offline-status" role="status"></span>
+    </div>
+    <dialog id="save-dialog">
+      <form id="preset-form">
+        <label for="preset-name">Save sound settings</label>
+        <input id="preset-name" maxlength="48" placeholder="Preset name" required pattern=".*\S.*" autofocus>
+        <p>Includes volume, tuning and effects. Saved in this browser.</p>
+        <button type="button" id="cancel-preset">Cancel</button>
+        <button type="submit">Save preset</button>
+      </form>
+    </dialog>
     <div class="scroll-area">
       <div class="panels">
 

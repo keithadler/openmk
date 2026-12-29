@@ -16,10 +16,13 @@ jobs:
           node-version: '20'
 
       - name: Every script parses
-        run: for f in js/*.js tests/*.mjs; do node --check "$f" || exit 1; done
+        run: for f in sw.js js/*.js tests/*.mjs; do node --check "$f" || exit 1; done
 
       # Does what the page sends actually reach the emulated board? openmk drew
       # two wheels that were dropped in silence for the life of the project.
+      - name: Input ownership and preset validation
+        run: node --test tests/inputs.mjs
+
       - name: MIDI reachability
         run: node tests/midi_reach.mjs
 
